@@ -1,0 +1,9 @@
+{
+  "usage": {
+    "rolling": {
+      "percent": 1,
+      "resetsAt": 1796579400000,
+      "status": "ok"
+    }
+  }
+}

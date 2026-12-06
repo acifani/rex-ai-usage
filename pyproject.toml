@@ -1,0 +1,28 @@
+[project]
+name = "rex-ai-usage"
+version = "0.1.0"
+description = "Show Claude, Codex, and OpenCode Go subscription usage in a Rex terminal pane."
+readme = "README.md"
+authors = [
+    { name = "Alessandro Cifani", email = "alessandro.cifani@gmail.com" },
+]
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+rex-ai-usage = "rex_ai_usage.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.17.6",
+    "ty>=1.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
