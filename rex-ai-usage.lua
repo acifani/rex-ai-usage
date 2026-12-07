@@ -1,7 +1,12 @@
 local LABEL = "AI Usage"
 local TERMINAL = "com.superlogical.terminal.shell"
-local UI_ROWS = 2
-local FALLBACK_RATIO = 0.94
+local UI_ROWS = 3
+-- Without a measurement, open generously; fix-split.lua shrinks it once drawn.
+local FALLBACK_RATIO = 0.85
+local GUESSED_FRAME_ROWS = 3
+-- Measured as about 2.5 rows of 28 px on Rex for Windows; rounded up so a wrong
+-- guess leaves the dashboard too tall, which fix-split.lua can measure and fix.
+local GUESSED_FRAME_PX = 84
 
 -- The checkout that holds this file, so setup() needs no path.
 local function own_dir()
@@ -36,10 +41,56 @@ local function terminal_blocks(node, flavors, found)
   return found
 end
 
--- Rows for the dashboard are fixed, but new_split takes a fraction. Measure a
--- terminal in the tiled layer to convert the window height to rows.
-local function dashboard_ratio(session_id, layer, block_id)
-  if not (layer and layer.layout) then return FALLBACK_RATIO end
+-- A terminal's size as a client draws it, or nil while no client has sized it.
+-- An unsized terminal reports a placeholder that says nothing about the window.
+local function measure(session_id, block_id)
+  local ok, size = pcall(rex.call, "block.method", {
+    session_id = session_id,
+    block_id = block_id,
+    method = "size",
+  })
+  if not ok or type(size) ~= "table" then return nil end
+  local client = size.owner
+  if client == nil and type(size.desired) == "table" and size.desired[1] then
+    client = size.desired[1].client_id
+  end
+  local rows, cell = tonumber(size.rows), tonumber(size.cell_height_px)
+  if client == nil or not rows or rows <= 0 then return nil end
+  return { rows = rows, client = client, cell = cell }
+end
+
+-- Each pane loses some height to the client's frame around it, a fixed number of
+-- pixels per client. fix-split.lua measures it and saves it here for next time.
+local function frame_cache_path()
+  local base = os.getenv("XDG_CACHE_HOME")
+  if not base or base == "" then base = (os.getenv("HOME") or "") .. "/.cache" end
+  return base .. "/rex-ai-usage/frames.json"
+end
+
+local function frame_rows(size)
+  local px
+  local f = io.open(frame_cache_path(), "r")
+  if f then
+    local ok, cache = pcall(rex.json.decode, f:read("*a"))
+    f:close()
+    if ok and type(cache) == "table" then px = tonumber(cache[size.client]) end
+  end
+  if size.cell and size.cell > 0 then return (px or GUESSED_FRAME_PX) / size.cell end
+  return GUESSED_FRAME_ROWS
+end
+
+-- The fraction of the window height above the dashboard, for a window that is
+-- window_rows tall in terminal rows with frame rows lost around each pane. Half a
+-- row of slack keeps rounding from costing the dashboard a row.
+local function ratio_for(window_rows, frame)
+  local ratio = 1 - (UI_ROWS + frame + 0.5) / window_rows
+  return math.min(0.97, math.max(0.5, ratio))
+end
+
+-- new_split takes a fraction. Measure a terminal in the tiled layer to turn the
+-- window height into rows, and start from the frame size known for its client.
+local function plan_split(session_id, layer, block_id)
+  if not (layer and layer.layout) then return { ratio = FALLBACK_RATIO } end
   local flavors = {}
   for _, block in ipairs(layer.blocks or {}) do
     if block.block_id then flavors[block.block_id] = block.flavor end
@@ -49,19 +100,35 @@ local function dashboard_ratio(session_id, layer, block_id)
   for _, candidate in ipairs(candidates) do
     if candidate.block_id == block_id then chosen = candidate break end
   end
-  if not chosen then return FALLBACK_RATIO end
+  if not chosen then return { ratio = FALLBACK_RATIO } end
 
-  local ok, size = pcall(rex.call, "block.method", {
-    session_id = session_id,
-    block_id = chosen.block_id,
-    method = "size",
+  local size = measure(session_id, chosen.block_id)
+  if not size then return { ratio = FALLBACK_RATIO, reference = chosen.block_id } end
+  local frame = frame_rows(size)
+  local window_rows = (size.rows + frame) / chosen.height
+  return { ratio = ratio_for(window_rows, frame), reference = chosen.block_id, rows = size.rows }
+end
+
+-- A client sizes the new pane only after the action returns, so a detached
+-- script waits for that and moves the border if the guess was off.
+local function fix_split_later(ctx, plan, new_block_id)
+  if not (plan.reference and CHECKOUT and rex.exec and rex.exec.start) then return end
+  local argv = { "rex" }
+  if ctx.server then
+    argv[#argv + 1] = "-S"
+    argv[#argv + 1] = ctx.server
+  end
+  local args = rex.json.encode({
+    top = plan.reference,
+    bottom = new_block_id,
+    top_rows = plan.rows,
+    rows = UI_ROWS,
+    cache = frame_cache_path(),
   })
-  local rows = ok and type(size) == "table" and tonumber(size.rows) or nil
-  if not rows or rows <= 0 then return FALLBACK_RATIO end
-
-  local window_rows = rows / chosen.height
-  local ratio = 1 - (UI_ROWS + 0.5) / window_rows
-  return math.min(0.97, math.max(0.5, ratio))
+  for _, arg in ipairs({ "do", "-s", ctx.session_id, CHECKOUT .. "/fix-split.lua", "--args", args }) do
+    argv[#argv + 1] = arg
+  end
+  pcall(rex.exec.start, argv, { detach = true, stdout = false, stderr = false })
 end
 
 local function current_window(view, block_id)
@@ -100,13 +167,14 @@ local function open_dashboard(ctx, command, env)
     end
   end
   if not anchor_id then fail("the window has no tiled pane") end
+  local plan = plan_split(session_id, tiled, ctx.block_id)
 
   local result = call("session.new_split", {
     session_id = session_id,
     anchor_id = anchor_id,
     direction = "vertical",
     side = "after",
-    ratio = dashboard_ratio(session_id, tiled, ctx.block_id),
+    ratio = plan.ratio,
     focus = true,
     idempotency_key = "ai_usage:" .. window.window_id .. ":" .. tostring(view.revision),
     layout = {
@@ -120,7 +188,9 @@ local function open_dashboard(ctx, command, env)
       },
     },
   })
-  return { block_id = result.block_ids[1] }
+  local new_block_id = result.block_ids[1]
+  fix_split_later(ctx, plan, new_block_id)
+  return { block_id = new_block_id }
 end
 
 local KNOWN_OPTIONS = {

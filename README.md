@@ -120,7 +120,9 @@ Alerts use the [Program Status Protocol](https://www.superlogical.com/rex/docs/b
 
 ## Pane size
 
-The pane opens about 2 to 3 rows tall. The plugin does not resize it when the window resizes. The dashboard adapts to whatever height it gets.
+The dashboard opens as a 3-row strip across the bottom of the window: meters on the first row, reset countdowns and status words on the second, and key hints on the third. The first time you open it in a Rex client, the strip may change height once, just after it appears.
+
+Drag the border to resize it. At 2 rows the key hints are dropped, and at 1 row the countdowns and status words join the meter line when there is room. Rows past 3 stay empty in the normal view and give the details view (`?`) more room.
 
 ## Check without Rex
 
@@ -130,13 +132,13 @@ The pane opens about 2 to 3 rows tall. The plugin does not resize it when the wi
 PYTHONPATH=~/.local/share/rex-ai-usage/src python3 -m rex_ai_usage --once
 ```
 
-In a development checkout, `uv run rex-ai-usage --once` does the same.
-
 ## Troubleshooting
 
 Run [`--once`](#check-without-rex) from a terminal to see what the dashboard finds.
 
 **`not installed` in Rex, but the CLI works in your terminal.** The pane reads your login shell's profile (`~/.zprofile`, `~/.bash_profile`, `~/.profile`) but not `~/.zshrc` or `~/.bashrc`. Move the `PATH` change that finds the CLI into your profile, or pass it with `env = { PATH = "..." }` in `setup()`. The dashboard also searches `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, and `/usr/local/bin`. Press `?` to see the directories searched.
+
+**The pane opens at the wrong height.** The plugin sets the height with the `rex` command, so `rex` must be on the Rex server's `PATH`. You can also drag the border to resize the pane.
 
 **The pane closes right away or reports a Python error.** `python3` in your login shell is missing or older than 3.9. Install a newer Python, or set `python = "/absolute/path/to/python3"` in `setup()`.
 
@@ -144,26 +146,6 @@ Run [`--once`](#check-without-rex) from a terminal to see what the dashboard fin
 
 The dashboard reads [Claude Code's `/usage`](https://code.claude.com/docs/en/costs#using-the-usage-command), the [Codex app server](https://developers.openai.com/codex/app-server/), and the [OpenCode Go usage endpoint](https://opencode.ai/docs/console/go#usage). A change to the text format of Claude's `/usage` report can break parsing.
 
-## Development
+## Contributing
 
-```
-uv sync
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
-uv run ty check src tests
-```
-
-Package layout in `src/rex_ai_usage`:
-
-- `cli.py`: command-line entry point and `--once`.
-- `config.py`: settings and flag parsing.
-- `executables.py`: finds the Claude and Codex commands.
-- `dashboard.py`: worker processes that fetch usage and the per-provider state.
-- `providers/`: Claude, Codex, and OpenCode Go readers.
-- `model.py`: meters, readings, and the provider error type.
-- `layout.py`: pure rendering of states into lines for a given size.
-- `ui.py`: curses colors, painting, and the key loop.
-- `alerts.py`: threshold crossings and Program Status Protocol output.
-
-`rex-ai-usage.lua` is the Rex plugin that validates options and opens the pane.
+To work on the plugin, see [CONTRIBUTING.md](CONTRIBUTING.md).
