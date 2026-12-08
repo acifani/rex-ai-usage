@@ -25,6 +25,19 @@ def test_parse_codex_fixture() -> None:
     assert not any(m.limited for m in reading.meters)
 
 
+def test_parse_codex_durations() -> None:
+    primary, secondary = parse_codex(load("codex_rate_limits.json")).meters
+    assert primary.duration == 5 * 3600
+    assert secondary.duration == 7 * 86400
+
+
+@pytest.mark.parametrize("minutes", [None, 0, -5, True, 1.5, "300"])
+def test_parse_codex_invalid_duration_is_none(minutes: object) -> None:
+    window = {"usedPercent": 1, "windowDurationMins": minutes}
+    (meter,) = parse_codex({"rateLimits": {"primary": window}}).meters
+    assert meter.duration is None
+
+
 def test_parse_codex_falls_back_to_rate_limits() -> None:
     result = load("codex_rate_limits.json")
     del result["rateLimitsByLimitId"]

@@ -95,6 +95,7 @@ These map to the command-line flags `--refresh`, `--providers`, `--warn`, `--cri
 - **Colors:** green below `warn`, yellow from `warn`, red from `critical` or when the limit is reached. A meter at its limit also shows the word `limit`, or `!` after its percent, as in `100%!`, when there is no room for the word.
 - **Windows:** short labels such as `5h`, `7d`, `30d`, and `7d Sonnet` for a window limited to one model.
 - **Countdowns:** the time until the window resets, such as `4h 45m` or `5d 9h`. Where a provider gives only reset text, that text is shown.
+- **Pace marker:** a vertical bar `│` on a meter shows how far into its window you are. It appears when the provider gives both the reset time and the window length. The details view (`?`) adds the elapsed percent to the reset time.
 - **Status words:** `stale` means the last refresh failed and the meters come from an earlier reading. `cached` means the provider returned its last-known usage.
 - **Errors:** a provider with no reading shows a short word in place of its meters: `no key`, `bad key`, `key rejected`, `sign in`, `cooling down`, `rate limited`, `offline`, `timed out`, `not installed`, `failed`, or `error`. Press `?` for the full message.
 - **Narrow panes:** bars shrink first, then countdowns, bars, and long names are dropped. After that the least-used meters are hidden and a dim `+N` counts them. A limited meter is never hidden while a non-limited one is shown, and it keeps its limit marker at every width.

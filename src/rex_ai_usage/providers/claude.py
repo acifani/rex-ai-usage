@@ -10,7 +10,14 @@ from datetime import datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from rex_ai_usage.executables import provider_command
-from rex_ai_usage.model import MONTHS, Meter, Reading, Unavailable, percentage
+from rex_ai_usage.model import (
+    MONTHS,
+    Meter,
+    Reading,
+    Unavailable,
+    month_before,
+    percentage,
+)
 
 CLAUDE_METER = re.compile(
     r"Current (session|day|week|month)(?: \(([a-zA-Z0-9 /+.,_-]{1,32})\))?:"
@@ -32,6 +39,8 @@ CLAUDE_PERIODS = {
     "week": "Weekly",
     "month": "Monthly",
 }
+
+CLAUDE_DURATIONS = {"session": 5 * 3600, "day": 86400, "week": 7 * 86400}
 
 
 def claude_window(period: str, qualifier: str | None) -> str:
@@ -120,12 +129,16 @@ def parse_claude(report: object, now: float) -> Reading:
         reset = CLAUDE_RESET.fullmatch(line[match.end() :])
         resets_at = parse_claude_reset(reset[1], now) if reset else None
         reset_text = reset[1] if reset and resets_at is None else None
+        duration = CLAUDE_DURATIONS.get(period.lower())
+        if period.lower() == "month" and resets_at is not None:
+            duration = resets_at - month_before(resets_at)
         meters.append(
             Meter(
                 claude_window(period, qualifier),
                 percentage(float(used)),
                 resets_at,
                 reset_text,
+                duration=duration,
             )
         )
     if cooling_down and not meters:

@@ -21,6 +21,12 @@ def codex_window(minutes: object, fallback: str) -> str:
     return f"{minutes}-min"
 
 
+def codex_duration(minutes: object) -> float | None:
+    if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes <= 0:
+        return None
+    return minutes * 60
+
+
 def parse_codex(result: object) -> Reading:
     if not isinstance(result, dict):
         raise Unavailable("Codex returned no usage limits.")
@@ -39,6 +45,7 @@ def parse_codex(result: object) -> Reading:
                 codex_window(window.get("windowDurationMins"), role.capitalize()),
                 percentage(window["usedPercent"]),
                 epoch_seconds(window.get("resetsAt")),
+                duration=codex_duration(window.get("windowDurationMins")),
             )
         )
     if not meters:

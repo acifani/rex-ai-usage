@@ -11,6 +11,7 @@ import re
 import textwrap
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import groupby
 from typing import TYPE_CHECKING
 
 from rex_ai_usage.config import Thresholds
@@ -47,6 +48,7 @@ WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 LIMIT_WORD = "limit"
 LIMIT_MARK = "!"  # follows the percent when there is no room for the word
 WHEN_CAP = 10
+PACE_MIN_CELLS = 5
 DAY = 86400
 
 
@@ -58,14 +60,15 @@ class Glyphs:
     sep: str
     ellipsis: str
     dot: str
+    pace: str
     unicode: bool
 
     def clean(self, text: str) -> str:
         return text if self.unicode else text.encode("ascii", "replace").decode()
 
 
-UNICODE_GLYPHS = Glyphs("█", "▏▎▍▌▋▊▉", "░", "│", "…", "·", True)
-ASCII_GLYPHS = Glyphs("#", "", "-", "|", "...", "-", False)
+UNICODE_GLYPHS = Glyphs("█", "▏▎▍▌▋▊▉", "░", "│", "…", "·", "│", True)
+ASCII_GLYPHS = Glyphs("#", "", "-", "|", "...", "-", "|", False)
 
 
 def glyphs_for(encoding: str | None) -> Glyphs:
@@ -169,7 +172,7 @@ def plain_text(line: Line) -> str:
 
 
 def bar_segments(
-    meter: Meter, cells: int, glyphs: Glyphs, thresholds: Thresholds
+    meter: Meter, cells: int, glyphs: Glyphs, thresholds: Thresholds, now: float
 ) -> Line:
     fraction = min(max(meter.percent, 0.0), 100.0) / 100
     if glyphs.partial:
@@ -188,7 +191,15 @@ def bar_segments(
         out.append((fill, severity(meter, thresholds)))
     if cells > len(fill):
         out.append((glyphs.track * (cells - len(fill)), "track"))
-    return out
+    elapsed = meter.elapsed(now)
+    if elapsed is None or cells < PACE_MIN_CELLS:
+        return out
+    chars = [(char, role) for text, role in out for char in text]
+    chars[min(cells - 1, int(elapsed * cells))] = (glyphs.pace, "pace")
+    return [
+        ("".join(char for char, _ in group), role)
+        for role, group in groupby(chars, key=lambda item: item[1])
+    ]
 
 
 def status_words(
@@ -319,7 +330,7 @@ def meter_cell(meter: Meter, level: Level, ctx: Context) -> Line:
     cell: Line = [(compact_window(meter.window), "text")]
     if level.bar:
         cell.append((" ", "text"))
-        cell.extend(bar_segments(meter, level.bar, glyphs, ctx.thresholds))
+        cell.extend(bar_segments(meter, level.bar, glyphs, ctx.thresholds, ctx.now))
     role = "limit" if meter.limited else severity(meter, ctx.thresholds)
     if meter.limited and not level.marker:
         cell.append((" " + percent_text(meter) + LIMIT_MARK, role))
@@ -740,14 +751,19 @@ def entry_lines(
 
 
 def detail_meter_line(
-    meter: Meter, label_width: int, cells: int, glyphs: Glyphs, thresholds: Thresholds
+    meter: Meter,
+    label_width: int,
+    cells: int,
+    glyphs: Glyphs,
+    thresholds: Thresholds,
+    now: float,
 ) -> Line:
     line: Line = [
         ("  ", "text"),
         (trunc(meter.window, label_width, glyphs).ljust(label_width), "text"),
     ]
     if cells:
-        line += [("  ", "text"), *bar_segments(meter, cells, glyphs, thresholds)]
+        line += [("  ", "text"), *bar_segments(meter, cells, glyphs, thresholds, now)]
     line.append(("  " + percent_text(meter).rjust(4), severity(meter, thresholds)))
     if meter.limited:
         line.append(("  limit reached", "limit"))
@@ -791,6 +807,9 @@ def detail_block(
                 else f"in {format_countdown(ahead)} {glyphs.dot} "
                 + format_reset_clock(meter.resets_at, now)
             )
+            elapsed = meter.elapsed(now)
+            if elapsed is not None:
+                when += f" {glyphs.dot} {int(elapsed * 100 + 0.5)}% elapsed"
         elif meter.reset_text:
             when = f"resets {meter.reset_text}"
 
@@ -798,7 +817,9 @@ def detail_block(
 
     def fits(cells: int, inline: bool) -> bool:
         return all(
-            seg_len(detail_meter_line(meter, label_width, cells, glyphs, thresholds))
+            seg_len(
+                detail_meter_line(meter, label_width, cells, glyphs, thresholds, now)
+            )
             + (2 + len(when) if inline and when else 0)
             <= width
             for meter, when in zip(meters, whens)
@@ -807,7 +828,7 @@ def detail_block(
     options = [(16, True), (10, True), (16, False), (6, True), (0, True)]
     cells, inline = next(((c, i) for c, i in options if fits(c, i)), (0, False))
     for meter, when in zip(meters, whens):
-        line = detail_meter_line(meter, label_width, cells, glyphs, thresholds)
+        line = detail_meter_line(meter, label_width, cells, glyphs, thresholds, now)
         if when and inline:
             lines.append([*line, ("  ", "text"), (when, "dim")])
         else:
@@ -859,6 +880,13 @@ def legend_lines(width: int, glyphs: Glyphs, thresholds: Thresholds) -> list[Lin
         "limit",
         "limit",
         "the limit was reached; shown as ! after the percent when space is short",
+        "dim",
+        width,
+    )
+    lines += entry_lines(
+        glyphs.pace if glyphs.unicode else "pace",
+        "pace",
+        "how far into the window you are",
         "dim",
         width,
     )

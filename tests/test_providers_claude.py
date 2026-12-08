@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from rex_ai_usage import executables
-from rex_ai_usage.model import Unavailable
+from rex_ai_usage.model import Unavailable, month_before
 from rex_ai_usage.providers.claude import fetch_claude, parse_claude, parse_claude_reset
 from tests.helpers import FIXTURES, load, utc
 
@@ -36,6 +36,20 @@ def test_parse_claude_fixture() -> None:
     assert reading.meters[0].resets_at == ny(2026, 12, 6, 17, 50)
     assert reading.meters[1].resets_at == ny(2026, 12, 11, 22, 0)
     assert all(m.reset_text is None and not m.limited for m in reading.meters)
+
+
+def test_parse_claude_durations() -> None:
+    text = (
+        "Current session: 1% used · resets 5pm (America/New_York)\n"
+        "Current day: 1% used\n"
+        "Current week: 1% used\n"
+        "Current month: 1% used · resets Jan 15, 2pm (America/New_York)\n"
+        "Current month (Opus): 1% used\n"
+    )
+    durations = [m.duration for m in parse_claude(claude_report(text), NOW).meters]
+    reset = ny(2027, 1, 15, 14)
+    month = reset - month_before(reset)
+    assert durations == [5 * 3600, 86400, 7 * 86400, month, None]
 
 
 def test_parse_claude_qualifiers_stay_distinct() -> None:

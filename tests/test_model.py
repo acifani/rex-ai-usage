@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
+from datetime import datetime
 
 import pytest
 
-from rex_ai_usage.model import Meter, Unavailable, percentage
+from rex_ai_usage.model import Meter, Unavailable, month_before, percentage
 
 
 @pytest.mark.parametrize(
@@ -37,3 +38,38 @@ def test_unavailable_short_form() -> None:
     assert str(Unavailable("Nope.")) == "Nope."
     assert Unavailable("Nope.").short == "error"
     assert Unavailable("Nope.", "no key").short == "no key"
+
+
+def test_elapsed_midway() -> None:
+    assert Meter("x", 0, resets_at=150, duration=100).elapsed(100) == 0.5
+
+
+@pytest.mark.parametrize(
+    "meter",
+    [
+        Meter("x", 0, duration=100),
+        Meter("x", 0, resets_at=150),
+        Meter("x", 0, resets_at=150, duration=0),
+        Meter("x", 0, resets_at=100, duration=100),
+        Meter("x", 0, resets_at=90, duration=100),
+    ],
+)
+def test_elapsed_unknown(meter: Meter) -> None:
+    assert meter.elapsed(100) is None
+
+
+def test_elapsed_clamps_to_window() -> None:
+    assert Meter("x", 0, resets_at=500, duration=100).elapsed(100) == 0
+
+
+@pytest.mark.parametrize(
+    ("start", "expected"),
+    [
+        ((2026, 1, 15, 14), (2025, 12, 15, 14)),
+        ((2026, 3, 31, 9, 30), (2026, 2, 28, 9, 30)),
+        ((2028, 3, 31, 9, 30), (2028, 2, 29, 9, 30)),
+        ((2026, 5, 31), (2026, 4, 30)),
+    ],
+)
+def test_month_before(start: tuple[int, ...], expected: tuple[int, ...]) -> None:
+    assert month_before(datetime(*start).timestamp()) == datetime(*expected).timestamp()

@@ -118,12 +118,77 @@ def test_glyphs_follow_encoding() -> None:
 
 
 def test_bars_use_partial_blocks() -> None:
-    cells = bar_segments(Meter("x", 4), 10, U, T)
+    cells = bar_segments(Meter("x", 4), 10, U, T, NOW)
     assert cells == [("▍", "ok"), ("░" * 9, "track")]
-    assert bar_segments(Meter("x", 100), 4, U, T) == [("████", "crit")]
-    assert bar_segments(Meter("x", 0), 4, U, T) == [("░░░░", "track")]
-    ascii_bar = bar_segments(Meter("x", 50), 10, A, T)
+    assert bar_segments(Meter("x", 100), 4, U, T, NOW) == [("████", "crit")]
+    assert bar_segments(Meter("x", 0), 4, U, T, NOW) == [("░░░░", "track")]
+    ascii_bar = bar_segments(Meter("x", 50), 10, A, T, NOW)
     assert ascii_bar == [("#####", "warn"), ("-----", "track")]
+
+
+def paced(percent: float, elapsed: float, cells: int, glyphs: Glyphs = U) -> list:
+    meter = Meter("x", percent, NOW + 1000 * (1 - elapsed), None, False, 1000)
+    return bar_segments(meter, cells, glyphs, T, NOW)
+
+
+def bar_text(segments: list) -> str:
+    return "".join(text for text, _ in segments)
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "expected"),
+    [
+        (0, "│░░░░░░░░░"),
+        (0.5, "░░░░░│░░░░"),
+        (0.99, "░░░░░░░░░│"),
+        (0.999, "░░░░░░░░░│"),
+    ],
+)
+def test_pace_marker_position(elapsed: float, expected: str) -> None:
+    assert bar_text(paced(0, elapsed, 10)) == expected
+    assert ("│", "pace") in paced(0, elapsed, 10)
+
+
+def test_pace_marker_replaces_partial_fill_cell() -> None:
+    segments = paced(25, 0.25, 10)
+    assert segments == [("██", "ok"), ("│", "pace"), ("░" * 7, "track")]
+
+
+def test_pace_marker_in_ascii() -> None:
+    assert bar_text(paced(50, 0.25, 10, A)) == "##|##-----"
+
+
+def test_no_pace_marker_without_duration_or_after_reset() -> None:
+    plain = Meter("x", 50, NOW + 100)
+    assert bar_text(bar_segments(plain, 10, U, T, NOW)) == "█████░░░░░"
+    stale = Meter("x", 50, NOW - 1, None, False, 1000)
+    assert bar_text(bar_segments(stale, 10, U, T, NOW)) == "█████░░░░░"
+
+
+@pytest.mark.parametrize("cells", [1, 4, 5, 12])
+def test_pace_marker_needs_five_cells_and_keeps_width(cells: int) -> None:
+    text = bar_text(paced(50, 0.5, cells))
+    assert len(text) == cells
+    assert ("│" in text) == (cells >= 5)
+
+
+def test_details_show_elapsed_percent() -> None:
+    session = Meter("Session", 40, NOW + 7200, None, False, 18000)
+    states = {"claude": status(session)}
+    body = "\n".join(text_of(render_details(states, set(), 120, NOW, U, T)))
+    assert "resets in 2h · 15:00 · 60% elapsed" in body
+    assert "17h" not in body
+    ascii_body = "\n".join(text_of(render_details(states, set(), 120, NOW, A, T)))
+    assert "resets in 2h - 15:00 - 60% elapsed" in ascii_body
+    bare = {"claude": status(Meter("Session", 40, NOW + 7200))}
+    assert "elapsed" not in "\n".join(
+        text_of(render_details(bare, set(), 120, NOW, U, T))
+    )
+
+
+def test_details_legend_explains_pace_marker() -> None:
+    body = "\n".join(text_of(render_details({}, set(), 80, NOW, U, T)))
+    assert "how far into the window you are" in body
 
 
 # --- Main view ----------------------------------------------------------------
@@ -209,7 +274,7 @@ def test_limited_meter_is_red_with_limit_word() -> None:
 def test_bars_grow_with_width_up_to_twelve() -> None:
     def bar_cells(width: int) -> int:
         text = row1(realistic(), width, 2)
-        return max(len(run) for run in re.findall(r"[█▏▎▍▌▋▊▉░]+", text))
+        return max(len(run) for run in re.findall(r"[█▏▎▍▌▋▊▉░│]+", text))
 
     assert bar_cells(200) == 12
     assert bar_cells(120) >= 10
@@ -475,7 +540,7 @@ def test_wider_never_shows_less(name: str, height: int) -> None:
     for width in range(20, 201):
         lines = render_dashboard(states, refreshing, width, height, NOW, U, T)
         first = plain_text(lines[0])
-        bars = [len(run) for run in re.findall(r"[█▏▎▍▌▋▊▉░]+", first)]
+        bars = [len(run) for run in re.findall(r"[█▏▎▍▌▋▊▉░│]+", first)]
         count = len(re.findall(r"\d+%", first))
         countdowns = sum(
             1

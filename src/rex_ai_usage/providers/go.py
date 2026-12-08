@@ -11,7 +11,14 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from rex_ai_usage.model import Meter, Reading, Unavailable, epoch_seconds, percentage
+from rex_ai_usage.model import (
+    Meter,
+    Reading,
+    Unavailable,
+    epoch_seconds,
+    month_before,
+    percentage,
+)
 
 GO_KEY = "OPENCODE_GO_API_KEY"
 GO_URL = "https://opencode.ai/inference/go/v1/usage"
@@ -64,7 +71,11 @@ def go_key() -> str:
     return key
 
 
-GO_WINDOWS = (("rolling", "5-hour"), ("weekly", "Weekly"), ("monthly", "Monthly"))
+GO_WINDOWS = (
+    ("rolling", "5-hour", 5 * 3600),
+    ("weekly", "Weekly", 7 * 86400),
+    ("monthly", "Monthly", None),
+)
 MILLISECOND_EPOCH = 1e12
 
 
@@ -88,16 +99,20 @@ def parse_go(payload: object) -> Reading:
     usage = payload.get("usage") if isinstance(payload, dict) else None
     meters = []
     if isinstance(usage, dict):
-        for key, name in GO_WINDOWS:
+        for key, name, duration in GO_WINDOWS:
             window = usage.get(key)
             if not isinstance(window, dict):
                 continue
+            resets_at = go_reset(window.get("resetsAt"))
+            if key == "monthly" and resets_at is not None:
+                duration = resets_at - month_before(resets_at)
             meters.append(
                 Meter(
                     name,
                     percentage(window["percent"]),
-                    go_reset(window.get("resetsAt")),
+                    resets_at,
                     limited=window.get("status") == "rate-limited",
+                    duration=duration,
                 )
             )
     if not meters:

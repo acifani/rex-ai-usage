@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+from calendar import monthrange
 from dataclasses import dataclass
+from datetime import datetime
 
 MONTHS = (
     "jan",
@@ -28,6 +30,7 @@ class Meter:
     resets_at: float | None = None
     reset_text: str | None = None
     limited: bool = False
+    duration: float | None = None
 
     def __post_init__(self) -> None:
         if self.percent >= 100 and not self.limited:
@@ -35,6 +38,11 @@ class Meter:
 
     def used_percent(self) -> str:
         return f"{self.percent:.1f}".removesuffix(".0") + "%"
+
+    def elapsed(self, now: float) -> float | None:
+        if self.resets_at is None or not self.duration or now >= self.resets_at:
+            return None
+        return max(0.0, 1 - (self.resets_at - now) / self.duration)
 
 
 @dataclass(frozen=True)
@@ -63,6 +71,15 @@ def percentage(value: object) -> float:
     ):
         raise ValueError("invalid used percentage")
     return float(value)
+
+
+def month_before(timestamp: float) -> float:
+    moment = datetime.fromtimestamp(timestamp)
+    year, month = moment.year, moment.month - 1
+    if month == 0:
+        year, month = year - 1, 12
+    day = min(moment.day, monthrange(year, month)[1])
+    return moment.replace(year=year, month=month, day=day).timestamp()
 
 
 def epoch_seconds(value: object) -> float | None:

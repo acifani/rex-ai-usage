@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import rex_ai_usage.providers.go as go_module
-from rex_ai_usage.model import Unavailable
+from rex_ai_usage.model import Unavailable, month_before
 from rex_ai_usage.providers.go import (
     GO_KEY,
     fetch_go,
@@ -34,6 +34,18 @@ def test_parse_go_iso() -> None:
     assert weekly.resets_at == utc(2026, 12, 9, 22)
     assert monthly.resets_at == utc(2026, 12, 31)
     assert not any(m.limited for m in (rolling, weekly, monthly))
+
+
+def test_parse_go_durations() -> None:
+    rolling, weekly, monthly = parse_go(load("go_iso.json")).meters
+    assert rolling.duration == 5 * 3600
+    assert weekly.duration == 7 * 86400
+    assert monthly.duration == monthly.resets_at - month_before(monthly.resets_at)
+
+
+def test_parse_go_monthly_without_reset_has_no_duration() -> None:
+    (meter,) = parse_go({"usage": {"monthly": {"percent": 1}}}).meters
+    assert meter.duration is None
 
 
 @pytest.mark.parametrize("name", ["go_epoch_seconds.json", "go_epoch_millis.json"])

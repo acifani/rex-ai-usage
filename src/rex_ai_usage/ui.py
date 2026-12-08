@@ -34,6 +34,7 @@ def init_colors() -> dict[str, int]:
         "crit": curses.A_BOLD | curses.A_REVERSE,
         "error": curses.A_BOLD,
         "limit": curses.A_BOLD | curses.A_REVERSE,
+        "pace": curses.A_BOLD,
     }
     if not curses.has_colors():
         return mono
