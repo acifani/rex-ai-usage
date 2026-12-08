@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import curses
 import locale
+import os
+import signal
 import sys
 import time
 from contextlib import suppress
@@ -79,6 +81,10 @@ def paint(
             x += len(text)
 
 
+def terminal_lost() -> bool:
+    return not os.isatty(sys.stdin.fileno())
+
+
 def terminal_glyphs() -> Glyphs:
     return glyphs_for(locale.getpreferredencoding(False))
 
@@ -123,6 +129,9 @@ def interactive(screen, dashboard: Dashboard, config: Config) -> None:
         with suppress(curses.error):
             screen.refresh()
         key = screen.getch()
+        if key == curses.ERR and terminal_lost():
+            dashboard.stop(signal.SIGHUP, None)
+            return
         if key in (ord("q"), ord("Q")):
             return
         if key in (ord("r"), ord("R")):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import curses
+import signal
 
 import pytest
 
@@ -55,6 +56,7 @@ def quiet(monkeypatch: pytest.MonkeyPatch) -> Dashboard:
     monkeypatch.setattr(curses, "curs_set", lambda _: None)
     monkeypatch.setattr(Dashboard, "tick", lambda self: None)
     monkeypatch.setattr(ui_module, "terminal_glyphs", lambda: U)
+    monkeypatch.setattr(ui_module, "terminal_lost", lambda: False)
 
     def no_start(*_: object) -> Fetch:
         raise AssertionError("no fetch should start")
@@ -174,6 +176,15 @@ def test_interactive_stops_on_signal(quiet: Dashboard) -> None:
     quiet.exit_signal = 15
     window = run(quiet, FakeWindow(5, 100, [ord("x")]))
     assert window.refreshes == 0
+
+
+def test_interactive_stops_when_terminal_closes(
+    quiet: Dashboard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ui_module, "terminal_lost", lambda: True)
+    window = run(quiet, FakeWindow(5, 100, [-1, ord("x")]))
+    assert window.refreshes == 1
+    assert quiet.exit_signal == signal.SIGHUP
 
 
 # --- Colors -------------------------------------------------------------------
