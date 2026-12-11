@@ -11,6 +11,7 @@ import pytest
 
 from rex_ai_usage import executables
 from rex_ai_usage.model import Unavailable, month_before
+from rex_ai_usage.providers import PROVIDERS
 from rex_ai_usage.providers.claude import (
     CLAUDE_TIMEOUT,
     fetch_claude,
@@ -85,6 +86,17 @@ def test_parse_claude_bare_hour_keeps_text() -> None:
     (meter,) = parse_claude(claude_report(text), NOW).meters
     assert meter.resets_at is None
     assert meter.reset_text == "5"
+
+
+def test_parse_claude_skips_resets_word_in_pace_segment() -> None:
+    text = "Current session: 4% used · pace resets daily · resets 5pm (UTC)"
+    (meter,) = parse_claude(claude_report(text), NOW).meters
+    assert meter.resets_at == utc(2026, 12, 6, 17)
+    assert meter.reset_text is None
+
+
+def test_claude_timeout_leaves_room_for_dashboard_deadline() -> None:
+    assert CLAUDE_TIMEOUT > PROVIDERS["claude"].timeout
 
 
 @pytest.mark.parametrize("separator", ["·", "-", "–", "—", ""])

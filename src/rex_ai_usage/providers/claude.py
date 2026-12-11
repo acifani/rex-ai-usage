@@ -73,7 +73,9 @@ CLAUDE_UNITS = {
     "weeks": 7 * 86400,
 }
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-CLAUDE_TIMEOUT = 45
+# Above the dashboard's 60 s provider deadline, so the dashboard kills the whole
+# worker process group. This bound only protects direct provider calls.
+CLAUDE_TIMEOUT = 70
 CLAUDE_PERIODS = {
     "session": "Session",
     "day": "Daily",
@@ -202,11 +204,19 @@ def parse_claude(report: object, now: float) -> Reading:
         if not match:
             continue
         period, qualifier, used = match.groups()
-        reset = CLAUDE_RESET.search(line[match.end() :])
-        reset_text = reset[1].strip() if reset else None
-        resets_at = parse_claude_reset(reset_text, now) if reset_text else None
-        if resets_at is not None:
-            reset_text = None
+        resets_at = None
+        reset_text = None
+        for reset in CLAUDE_RESET.finditer(line[match.end() :]):
+            candidate = reset[1].strip()
+            if not candidate:
+                continue
+            candidate_at = parse_claude_reset(candidate, now)
+            if candidate_at is not None:
+                resets_at = candidate_at
+                reset_text = None
+                break
+            if reset_text is None:
+                reset_text = candidate
         duration = CLAUDE_DURATIONS.get(period.lower())
         if period.lower() == "month" and resets_at is not None:
             duration = resets_at - month_before(resets_at)
