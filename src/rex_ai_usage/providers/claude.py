@@ -20,24 +20,74 @@ from rex_ai_usage.model import (
 )
 
 CLAUDE_METER = re.compile(
-    r"Current (session|day|week|month)(?: \(([a-zA-Z0-9 /+.,_-]{1,32})\))?:"
-    r"\s*([0-9]+(?:\.[0-9]+)?)% used\b",
+    r"Current\s+(session|day|week|month)"
+    r"(?:\s+\((.{1,64})\))?\s*:"
+    r"\s*([0-9]+(?:\.[0-9]+)?)\s*%\s*used\b",
     re.IGNORECASE,
 )
-CLAUDE_RESET = re.compile(r"\s*[·-]\s*resets?\s+([ -~]{1,100})", re.IGNORECASE)
+CLAUDE_RESET = re.compile(
+    r"(?:^|[\s·•–—-])resets?\s+(.+?)(?=\s+-\s+|\s*[·•–—]\s*|$)",
+    re.IGNORECASE,
+)
 CLAUDE_RESET_TIME = re.compile(
     r"""
-    (?:(?P<month>[A-Za-z]{3,9})\.?\s+(?P<day>\d{1,2})(?:,\s*(?P<year>\d{4}))?,?\s+)?
-    (?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<meridiem>am|pm)
+    (?:(?P<weekday>mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?
+    (?:
+        (?P<month>[A-Za-z]{3,9})\.?\s+(?P<day>\d{1,2})
+        (?:st|nd|rd|th)?(?:,\s*(?P<year>\d{4}))?,?\s+
+    )?
+    (?:at\s+)?
+    (?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<meridiem>am|pm)?
     (?:\s*\((?P<zone>[^()]{1,64})\))?
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+CLAUDE_RELATIVE_RESET = re.compile(
+    r"in\s+(?P<body>\d+(?:\.\d+)?\s*[a-z]+(?:\s*\d+(?:\.\d+)?\s*[a-z]+)*)",
+    re.IGNORECASE,
+)
+CLAUDE_DURATION = re.compile(
+    r"(?P<count>\d+(?:\.\d+)?)\s*(?P<unit>[a-z]+)", re.IGNORECASE
+)
+CLAUDE_UNITS = {
+    "s": 1,
+    "sec": 1,
+    "secs": 1,
+    "second": 1,
+    "seconds": 1,
+    "m": 60,
+    "min": 60,
+    "mins": 60,
+    "minute": 60,
+    "minutes": 60,
+    "h": 3600,
+    "hr": 3600,
+    "hrs": 3600,
+    "hour": 3600,
+    "hours": 3600,
+    "d": 86400,
+    "day": 86400,
+    "days": 86400,
+    "w": 7 * 86400,
+    "week": 7 * 86400,
+    "weeks": 7 * 86400,
+}
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+CLAUDE_TIMEOUT = 45
 CLAUDE_PERIODS = {
     "session": "Session",
     "day": "Daily",
     "week": "Weekly",
     "month": "Monthly",
+}
+CLAUDE_WEEKDAYS = {
+    "mon": 0,
+    "tue": 1,
+    "wed": 2,
+    "thu": 3,
+    "fri": 4,
+    "sat": 5,
+    "sun": 6,
 }
 
 CLAUDE_DURATIONS = {"session": 5 * 3600, "day": 86400, "week": 7 * 86400}
@@ -46,7 +96,8 @@ CLAUDE_DURATIONS = {"session": 5 * 3600, "day": 86400, "week": 7 * 86400}
 def claude_window(period: str, qualifier: str | None) -> str:
     name = CLAUDE_PERIODS[period.lower()]
     if qualifier:
-        qualifier = re.sub(r"\s+only$", "", qualifier.strip(), flags=re.IGNORECASE)
+        qualifier = re.sub(r"\s+", " ", qualifier).strip()
+        qualifier = re.sub(r"\s+only$", "", qualifier, flags=re.IGNORECASE)
         if qualifier and qualifier.lower() != "all models":
             name += f" ({qualifier})"
     return name
@@ -54,15 +105,29 @@ def claude_window(period: str, qualifier: str | None) -> str:
 
 def parse_claude_reset(text: str, now: float) -> float | None:
     """Parse the text after "resets" in a Claude usage line into a Unix time."""
-    match = CLAUDE_RESET_TIME.fullmatch(text.strip())
-    if not match:
+    cleaned = re.sub(r"\s+", " ", text.replace("\xa0", " ")).strip()
+    relative = CLAUDE_RELATIVE_RESET.fullmatch(cleaned)
+    if relative:
+        seconds = 0.0
+        for part in CLAUDE_DURATION.finditer(relative["body"]):
+            unit = CLAUDE_UNITS.get(part["unit"].lower())
+            if unit is None:
+                return None
+            seconds += float(part["count"]) * unit
+        return now + seconds if seconds > 0 else None
+    cleaned = re.sub(r"^(?:at|on)\s+", "", cleaned, flags=re.IGNORECASE)
+    match = CLAUDE_RESET_TIME.fullmatch(cleaned)
+    if not match or not any((match["month"], match["minute"], match["meridiem"])):
         return None
     hour = int(match["hour"])
-    if not 1 <= hour <= 12:
-        return None
-    hour = hour % 12 + (12 if match["meridiem"].lower() == "pm" else 0)
     minute = int(match["minute"] or 0)
     if minute > 59:
+        return None
+    if match["meridiem"]:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if match["meridiem"].lower() == "pm" else 0)
+    elif not 0 <= hour <= 23:
         return None
     zone: tzinfo | None
     if match["zone"]:
@@ -80,6 +145,14 @@ def parse_claude_reset(text: str, now: float) -> float | None:
         except ValueError:
             return None
 
+    if match["weekday"] and match["month"] is None:
+        weekday = CLAUDE_WEEKDAYS[match["weekday"][:3].lower()]
+        date = today.date() + timedelta(days=(weekday - today.weekday()) % 7)
+        when = at(date.year, date.month, date.day)
+        if when is None or when <= now:
+            date += timedelta(days=7)
+            when = at(date.year, date.month, date.day)
+        return when
     if match["month"] is None:
         for offset in range(2):
             date = today.date() + timedelta(days=offset)
@@ -108,7 +181,10 @@ def parse_claude(report: object, now: float) -> Reading:
     text = report.get("result")
     if not isinstance(text, str):
         raise Unavailable("Claude returned no usage report.")
-    summary = text.split("What's contributing", 1)[0].split("What’s contributing", 1)[0]
+    text = ANSI_ESCAPE.sub("", text).replace("\xa0", " ")
+    summary = re.split(
+        r"What['’]s contributing", text, maxsplit=1, flags=re.IGNORECASE
+    )[0]
     lower = text.lower()
     cooling_down = "rate limited until" in lower or any(
         marker in summary.lower()
@@ -126,9 +202,11 @@ def parse_claude(report: object, now: float) -> Reading:
         if not match:
             continue
         period, qualifier, used = match.groups()
-        reset = CLAUDE_RESET.fullmatch(line[match.end() :])
-        resets_at = parse_claude_reset(reset[1], now) if reset else None
-        reset_text = reset[1] if reset and resets_at is None else None
+        reset = CLAUDE_RESET.search(line[match.end() :])
+        reset_text = reset[1].strip() if reset else None
+        resets_at = parse_claude_reset(reset_text, now) if reset_text else None
+        if resets_at is not None:
+            reset_text = None
         duration = CLAUDE_DURATIONS.get(period.lower())
         if period.lower() == "month" and resets_at is not None:
             duration = resets_at - month_before(resets_at)
@@ -156,24 +234,48 @@ def parse_claude(report: object, now: float) -> Reading:
 
 def fetch_claude() -> Reading:
     command, env = provider_command("claude")
-    result = subprocess.run(
-        [
-            command,
-            "-p",
-            "/usage",
-            "--no-session-persistence",
-            "--safe-mode",
-            "--output-format",
-            "json",
-        ],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        check=False,
-        env=env,
-    )
+    try:
+        result = subprocess.run(
+            [
+                command,
+                "-p",
+                "/usage",
+                "--no-session-persistence",
+                "--safe-mode",
+                "--output-format",
+                "json",
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=CLAUDE_TIMEOUT,
+            check=False,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        raise Unavailable(
+            "Claude took too long to report usage.", "timed out"
+        ) from None
     if result.returncode:
+        stderr = getattr(result, "stderr", b"") or b""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", "replace")
+        unsupported = (
+            "unknown option",
+            "unknown argument",
+            "unrecognized option",
+            "unrecognized argument",
+            "unrecognized flag",
+            "invalid option",
+        )
+        if any(marker in stderr.lower() for marker in unsupported):
+            raise Unavailable("Update Claude Code to read /usage.", "update Claude")
         raise Unavailable(
             "Couldn't run /usage. Check Claude Code and its login.", "sign in"
         )
-    return parse_claude(json.loads(result.stdout), time.time())
+    try:
+        report = json.loads(result.stdout)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise Unavailable(
+            "Claude returned an unreadable usage report.", "bad report"
+        ) from None
+    return parse_claude(report, time.time())
